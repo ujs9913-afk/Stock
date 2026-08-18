@@ -61,7 +61,7 @@ def normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
 @st.cache_data(ttl=300)
 def load_trade_data(csv_url: str) -> pd.DataFrame:
     if not csv_url:
-        raise ValueError("Google Sheets CSV URL을 입력해 주세요.")
+        raise ValueError("https://docs.google.com/spreadsheets/d/19o4f2UGCVc5qs83RbGg1k5jWIVVv5kSC7Z3LL-v1QvI/export?format=csv&gid=0
 
     df = pd.read_csv(csv_url)
     df = normalize_columns(df)
@@ -230,7 +230,7 @@ def main() -> None:
         )
 
     if not csv_url:
-        st.warning("CSV URL을 입력하면 포트폴리오 데이터를 불러옵니다.")
+        st.warning("https://docs.google.com/spreadsheets/d/19o4f2UGCVc5qs83RbGg1k5jWIVVv5kSC7Z3LL-v1QvI/export?format=csv&gid=0
         st.stop()
 
     try:
@@ -329,6 +329,7 @@ def main() -> None:
     table_df["현재가"] = table_df["현재가"].map(lambda x: f"${x:,.2f}")
     table_df["평가금액"] = table_df["평가금액"].map(lambda x: f"${x:,.2f}")
     table_df["수익률(%)"] = table_df["수익률(%)"].map(lambda x: f"{x:,.2f}%")
+    
 
     st.subheader("보유 종목 상세")
     st.dataframe(table_df, use_container_width=True, hide_index=True)
