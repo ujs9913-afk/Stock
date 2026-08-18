@@ -61,7 +61,7 @@ def normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
 @st.cache_data(ttl=300)
 def load_trade_data(csv_url: str) -> pd.DataFrame:
     if not csv_url:
-        raise ValueError("https://docs.google.com/spreadsheets/d/19o4f2UGCVc5qs83RbGg1k5jWIVVv5kSC7Z3LL-v1QvI/export?format=csv&gid=0
+        raise ValueError("https://docs.google.com/spreadsheets/d/19o4f2UGCVc5qs83RbGg1k5jWIVVv5kSC7Z3LL-v1QvI/export?format=csv&gid=0")
 
     df = pd.read_csv(csv_url)
     df = normalize_columns(df)
@@ -222,7 +222,7 @@ def main() -> None:
         st.header("설정")
         csv_url = st.text_input(
             "Google Sheets CSV URL",
-            value=os.getenv("https://docs.google.com/spreadsheets/d/19o4f2UGCVc5qs83RbGg1k5jWIVVv5kSC7Z3LL-v1QvI/export?format=csv&gid=0", ""),
+            value=os.getenv("https://docs.google.com/spreadsheets/d/19o4f2UGCVc5qs83RbGg1k5jWIVVv5kSC7Z3LL-v1QvI/export?format=csv&gid=0"),
             help="Google Sheets의 CSV 공개 링크를 붙여 넣으세요.",
         )
         st.caption(
@@ -230,7 +230,7 @@ def main() -> None:
         )
 
     if not csv_url:
-        st.warning("https://docs.google.com/spreadsheets/d/19o4f2UGCVc5qs83RbGg1k5jWIVVv5kSC7Z3LL-v1QvI/export?format=csv&gid=0
+        st.warning("https://docs.google.com/spreadsheets/d/19o4f2UGCVc5qs83RbGg1k5jWIVVv5kSC7Z3LL-v1QvI/export?format=csv&gid=0")
         st.stop()
 
     try:
