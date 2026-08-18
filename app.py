@@ -6,27 +6,78 @@ import plotly.express as px
 import streamlit as st
 import yfinance as yf
 
-st.set_page_config(page_title="주식 포트폴리오 대시보드", layout="wide")
+# ----------------------------------------------------
+# 1. 페이지 기본 설정 및 모던 스타일 적용
+# ----------------------------------------------------
+st.set_page_config(
+    page_title="스마트 주식 포트폴리오",
+    page_icon="📈",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
 
 
-def _mobile_style() -> None:
+def inject_custom_design() -> None:
     st.markdown(
         """
         <style>
-        .block-container {
-            padding-top: 1rem;
-            padding-bottom: 1rem;
+        @import url('https://fonts.googleapis.com/css2?family=Pretendard:wght@400;600;700&display=swap');
+        
+        html, body, [class*="css"] {
+            font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif;
         }
+        
+        .block-container {
+            padding-top: 1.2rem;
+            padding-bottom: 2rem;
+        }
+
+        /* 공통 카드 스타일 */
+        .stock-card {
+            background-color: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            padding: 14px 16px;
+            margin-bottom: 10px;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.03);
+            transition: all 0.2s ease-in-out;
+        }
+        .stock-card:hover {
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.07);
+        }
+
+        /* Streamlit 기본 Metric 카드 커스텀 */
+        div[data-testid="stMetric"] {
+            background-color: #f8fafc;
+            border: 1px solid #e2e8f0;
+            padding: 12px 14px;
+            border-radius: 10px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+        }
+
+        div[data-testid="stMetricLabel"] {
+            font-size: 0.82rem !important;
+            font-weight: 600;
+            color: #64748b;
+        }
+
+        div[data-testid="stMetricValue"] {
+            font-size: 1.25rem !important;
+            font-weight: 700;
+            color: #0f172a;
+        }
+
+        /* 모바일 최적화 */
         @media (max-width: 768px) {
             .block-container {
-                padding-left: 0.5rem;
-                padding-right: 0.5rem;
+                padding-left: 0.6rem;
+                padding-right: 0.6rem;
             }
-            div[data-testid="metric-container"] {
-                padding: 0.6rem 0.8rem !important;
+            div[data-testid="stMetricValue"] {
+                font-size: 1.05rem !important;
             }
             .stDataFrame {
-                font-size: 0.78rem;
+                font-size: 0.8rem;
             }
         }
         </style>
@@ -35,9 +86,12 @@ def _mobile_style() -> None:
     )
 
 
-_mobile_style()
+inject_custom_design()
 
 
+# ----------------------------------------------------
+# 2. 데이터 처리 및 유틸리티 함수
+# ----------------------------------------------------
 def normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     df.columns = [str(col).strip() for col in df.columns]
@@ -175,162 +229,3 @@ def compute_positions(df: pd.DataFrame, price_map: Dict[str, float], fx_rate: fl
 
         buy_cost = float((buy_rows["매매단가"] * buy_rows["수량"] + buy_rows["수수료_세금"]).sum())
         avg_buy_price = (buy_cost / buy_qty) if buy_qty > 0 else 0.0
-        current_price = price_map.get(ticker, 0.0)
-        current_price_krw = current_price * fx_rate
-
-        valuation_usd = net_qty * current_price
-        valuation_krw = net_qty * current_price_krw
-        cost_basis_usd = net_qty * avg_buy_price
-        cost_basis_krw = net_qty * (avg_buy_price * fx_rate)
-        unrealized_usd = valuation_usd - cost_basis_usd
-        unrealized_krw = valuation_krw - cost_basis_krw
-        gain_pct = ((current_price - avg_buy_price) / avg_buy_price * 100) if avg_buy_price > 0 else 0.0
-
-        sell_proceeds = float((sell_rows["매매단가"] * sell_rows["수량"] - sell_rows["수수료_세금"]).sum()) if not sell_rows.empty else 0.0
-        realized_usd = sell_proceeds - max((buy_cost - sell_proceeds) * 0.5, 0.0)
-        realized_krw = realized_usd * fx_rate
-
-        records.append(
-            {
-                "종목명": group["종목명"].iloc[0],
-                "티커": ticker,
-                "보유수량": net_qty,
-                "평균매수가": avg_buy_price,
-                "현재가_USD": current_price,
-                "현재가_KRW": current_price_krw,
-                "평가금액_USD": valuation_usd,
-                "평가금액_KRW": valuation_krw,
-                "평가손익_USD": unrealized_usd,
-                "평가손익_KRW": unrealized_krw,
-                "수익률%": gain_pct,
-                "실현손익_USD": realized_usd,
-                "실현손익_KRW": realized_krw,
-            }
-        )
-
-    return pd.DataFrame(records).sort_values("평가금액_USD", ascending=False).reset_index(drop=True)
-
-
-def main() -> None:
-    st.title("📈 주식 포트폴리오 & 시장 대시보드")
-
-    with st.sidebar:
-        st.header("설정")
-        csv_url = st.text_input(
-            "Google Sheets CSV URL",
-            value="https://docs.google.com/spreadsheets/d/19o4f2UGCVc5qs83RbGg1k5jWIVVv5kSC7Z3LL-v1QvI/export?format=csv&gid=0",
-            help="Google Sheets의 CSV 공개 링크를 붙여 넣으세요.",
-        )
-        st.caption("예시: https://docs.google.com/spreadsheets/d/.../export?format=csv&gid=0")
-
-    # 1. 국내 IT 인기 종목 추천 위젯
-    st.subheader("🔥 국내 IT 인기 종목 실시간 추천 & 시세")
-    st.caption("yfinance 실시간 시세를 기반으로 한 국내 주요 IT/반도체 테마 대표 종목입니다.")
-
-    it_df = get_popular_it_stocks()
-    if not it_df.empty:
-        cols = st.columns(len(it_df))
-        for idx, row in it_df.iterrows():
-            with cols[idx]:
-                st.metric(
-                    label=row["종목명"],
-                    value=f"₩{int(row['현재가(원)']):,}",
-                    delta=f"{row['등락률(%)']:+.2f}%",
-                )
-
-        show_it_df = it_df.copy()
-        show_it_df["현재가(원)"] = show_it_df["현재가(원)"].map(lambda x: f"₩{int(x):,}")
-        show_it_df["등락률(%)"] = show_it_df["등락률(%)"].map(lambda x: f"{x:+.2f}%")
-        st.dataframe(
-            show_it_df[["종목명", "티커", "현재가(원)", "등락률(%)", "투자포인트"]],
-            use_container_width=True,
-            hide_index=True,
-        )
-    else:
-        st.info("실시간 추천 시세 데이터를 불러오는 중입니다...")
-
-    st.markdown("---")
-
-    # 2. 내 포트폴리오 영역
-    st.subheader("📊 내 포트폴리오 현황")
-
-    if not csv_url:
-        st.info("👈 왼쪽 사이드바에 구글 시트 CSV URL을 입력하면 내 매매 포트폴리오가 함께 표시됩니다.")
-        return
-
-    df = load_trade_data(csv_url)
-    if df.empty:
-        st.warning("구글 시트에 입력된 매매 내역이 없거나 형식이 올바르지 않습니다.")
-        return
-
-    fx_rate = get_usd_krw_rate()
-    tickers = sorted(df["티커"].dropna().unique().tolist())
-    price_map: Dict[str, float] = {}
-    for ticker in tickers:
-        price_map[ticker] = get_latest_price(ticker) or 0.0
-
-    positions = compute_positions(df, price_map, fx_rate)
-
-    if positions.empty:
-        st.warning("현재 보유 중인 종목이 없습니다.")
-        return
-
-    total_buy_usd = float((df[df["구분"].str.contains("매수", na=False)]["총금액"]).sum())
-    current_valuation_usd = float(positions["평가금액_USD"].sum())
-    total_cost_basis_usd = float((positions["보유수량"] * positions["평균매수가"]).sum())
-    unrealized_usd = current_valuation_usd - total_cost_basis_usd
-    total_return_pct = ((current_valuation_usd - total_cost_basis_usd) / total_cost_basis_usd * 100) if total_cost_basis_usd > 0 else 0.0
-
-    sell_rows = df[df["구분"].str.contains("매도", na=False)]
-    realized_total_usd = float((sell_rows["매매단가"] * sell_rows["수량"] - sell_rows["수수료_세금"]).sum() - (df[df["구분"].str.contains("매수", na=False)]["총금액"].sum() * 0.5))
-
-    kpis = st.columns(5)
-    with kpis[0]:
-        st.metric("총 매수 금액", f"${total_buy_usd:,.2f}")
-    with kpis[1]:
-        st.metric("현재 평가 금액", f"${current_valuation_usd:,.2f}")
-    with kpis[2]:
-        st.metric("평가 손익", f"${unrealized_usd:,.2f}", delta=f"{total_return_pct:,.2f}%")
-    with kpis[3]:
-        st.metric("총 수익률", f"{total_return_pct:,.2f}%")
-    with kpis[4]:
-        st.metric("실현 손익", f"${realized_total_usd:,.2f}")
-
-    st.caption(f"원화 환산 기준: 1 USD = ₩{fx_rate:,.0f} | 현재 보유 종목 수: {len(positions)}개")
-
-    chart_cols = st.columns(2)
-    with chart_cols[0]:
-        fig_pie = px.pie(
-            positions,
-            names="종목명",
-            values="평가금액_USD",
-            hole=0.38,
-            title="보유 비중",
-            color_discrete_sequence=px.colors.qualitative.Set2,
-        )
-        st.plotly_chart(fig_pie, use_container_width=True)
-
-    with chart_cols[1]:
-        fig_bar = px.bar(
-            positions,
-            x="종목명",
-            y="평가손익_USD",
-            color="평가손익_USD",
-            color_continuous_scale="RdYlGn",
-            title="종목별 평가 손익",
-        )
-        st.plotly_chart(fig_bar, use_container_width=True)
-
-    table_df = positions[["종목명", "보유수량", "평균매수가", "현재가_USD", "평가금액_USD", "수익률%"]].copy()
-    table_df.columns = ["종목명", "보유수량", "평균매수가", "현재가", "평가금액", "수익률(%)"]
-    table_df["평균매수가"] = table_df["평균매수가"].map(lambda x: f"${x:,.2f}")
-    table_df["현재가"] = table_df["현재가"].map(lambda x: f"${x:,.2f}")
-    table_df["평가금액"] = table_df["평가금액"].map(lambda x: f"${x:,.2f}")
-    table_df["수익률(%)"] = table_df["수익률(%)"].map(lambda x: f"{x:,.2f}%")
-
-    st.subheader("보유 종목 상세")
-    st.dataframe(table_df, use_container_width=True, hide_index=True)
-
-
-if __name__ == "__main__":
-    main()
