@@ -52,14 +52,34 @@ st.markdown(
 
 
 # 2. 데이터 처리 & 시세 수집 함수
+def clean_numeric(val) -> float:
+    if pd.isna(val):
+        return 0.0
+    s = str(val).replace(",", "").replace("₩", "").replace("$", "").strip()
+    try:
+        return float(s)
+    except Exception:
+        return 0.0
+
+
 def normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     df.columns = [str(c).strip() for c in df.columns]
+
     rename_map = {
-        "매매일자": "매매일자", "종목명": "종목명",
-        "티커(Ticker)": "티커", "티커": "티커",
-        "구분(매수/매도)": "구분", "구분": "구분",
-        "매매단가": "매매단가", "수량": "수량", "수수료/세금": "수수료_세금"
+        "거래일자": "거래일자",
+        "매매일자": "거래일자",
+        "종목명": "종목명",
+        "티커": "티커",
+        "티커(Ticker)": "티커",
+        "구분": "구분",
+        "구분(매수/매도)": "구분",
+        "수량": "수량",
+        "단가": "단가",
+        "매매단가": "단가",
+        "수수료": "수수료",
+        "세금": "세금",
+        "수수료/세금": "수수료_세금",
     }
     df.rename(columns=rename_map, inplace=True)
     return df
@@ -72,20 +92,29 @@ def load_trade_data(csv_url: str) -> pd.DataFrame:
     try:
         df = pd.read_csv(csv_url)
         df = normalize_columns(df)
-        req = ["매매일자", "종목명", "티커", "구분", "매매단가", "수량"]
+
+        req = ["거래일자", "종목명", "티커", "구분", "수량", "단가"]
         if not all(col in df.columns for col in req):
             return pd.DataFrame()
-        if "수수료_세금" not in df.columns:
-            df["수수료_세금"] = 0
-        df["매매일자"] = pd.to_datetime(df["매매일자"], errors="coerce")
+
+        # 수수료/세금 합산 처리
+        fee = df["수수료"].map(clean_numeric) if "수수료" in df.columns else 0.0
+        tax = df["세금"].map(clean_numeric) if "세금" in df.columns else 0.0
+        if "수수료_세금" in df.columns:
+            fee_tax = df["수수료_세금"].map(clean_numeric)
+        else:
+            fee_tax = fee + tax
+
+        df["거래일자"] = pd.to_datetime(df["거래일자"], errors="coerce")
         df["티커"] = df["티커"].fillna("").astype(str).str.strip().str.upper()
         df["종목명"] = df["종목명"].fillna(df["티커"]).astype(str).str.strip()
         df["구분"] = df["구분"].astype(str).str.strip()
-        df["매매단가"] = pd.to_numeric(df["매매단가"], errors="coerce").fillna(0)
-        df["수량"] = pd.to_numeric(df["수량"], errors="coerce").fillna(0)
-        df["수수료_세금"] = pd.to_numeric(df["수수료_세금"], errors="coerce").fillna(0)
-        df["총금액"] = df["매매단가"] * df["수량"]
-        return df.dropna(subset=["매매일자"]).reset_index(drop=True)
+        df["수량"] = df["수량"].map(clean_numeric)
+        df["단가"] = df["단가"].map(clean_numeric)
+        df["수수료_세금"] = fee_tax
+        df["총금액"] = df["단가"] * df["수량"]
+
+        return df.dropna(subset=["거래일자"]).reset_index(drop=True)
     except Exception:
         return pd.DataFrame()
 
@@ -161,11 +190,12 @@ def compute_positions(df: pd.DataFrame, fx_rate: float) -> pd.DataFrame:
         if net_qty <= 0:
             continue
 
-        b_cost_raw = float((buys["매매단가"] * buys["수량"] + buys["수수료_세금"]).sum())
+        # 평균 매수 단가 계산 (단가 * 수량)
+        b_cost_raw = float((buys["단가"] * buys["수량"] + buys["수수료_세금"]).sum())
         avg_price_raw = (b_cost_raw / b_qty) if b_qty > 0 else 0.0
         cur_price_raw = get_latest_price(ticker, fallback=avg_price_raw)
 
-        # 원화(KRW) 변환: 국내 종목(.KS, .KQ)은 그대로, 해외 종목은 환율 곱적용
+        # 원화 변환 (.KS, .KQ는 원화, 해외주식 및 가상자산은 환율 적용)
         is_krw = ticker.endswith(".KS") or ticker.endswith(".KQ")
         multiplier = 1.0 if is_krw else fx_rate
 
@@ -181,16 +211,16 @@ def compute_positions(df: pd.DataFrame, fx_rate: float) -> pd.DataFrame:
             "종목명": str(group["종목명"].iloc[0]),
             "티커": str(ticker),
             "보유수량": net_qty,
-            "평균매수가_KRW": avg_price_krw,
-            "현재가_KRW": cur_price_krw,
-            "매수원금_KRW": cost_krw,
-            "평가금액_KRW": val_krw,
-            "평가손익_KRW": unrealized_krw,
+            "평균매수가_원화": avg_price_krw,
+            "현재가_원화": cur_price_krw,
+            "매수원금_원화": cost_krw,
+            "평가금액_원화": val_krw,
+            "평가손익_원화": unrealized_krw,
             "수익률%": gain_pct
         })
     if not records:
         return pd.DataFrame()
-    return pd.DataFrame(records).sort_values("평가금액_KRW", ascending=False).reset_index(drop=True)
+    return pd.DataFrame(records).sort_values("평가금액_원화", ascending=False).reset_index(drop=True)
 
 
 # 3. 메인 화면 구성
@@ -231,8 +261,8 @@ def main():
         return
 
     # 지표 카드 (원화)
-    total_cost_krw = float(pos["매수원금_KRW"].sum())
-    total_val_krw = float(pos["평가금액_KRW"].sum())
+    total_cost_krw = float(pos["매수원금_원화"].sum())
+    total_val_krw = float(pos["평가금액_원화"].sum())
     unrealized_krw = total_val_krw - total_cost_krw
     ret_pct = (unrealized_krw / total_cost_krw * 100) if total_cost_krw > 0 else 0.0
 
@@ -241,25 +271,26 @@ def main():
     k2.metric("현재 평가 금액", f"₩{int(total_val_krw):,}")
     k3.metric("평가 손익", f"₩{int(unrealized_krw):,}", delta=f"{ret_pct:+.2f}%")
     k4.metric("총 수익률", f"{ret_pct:+.2f}%")
-    st.caption(f"기준 환율: 1 USD = ₩{fx_rate:,.0f} | 보유 종목: {len(pos)}개")
+    st.caption(f"적용 환율: 1 USD = ₩{fx_rate:,.0f} | 보유 종목 수: {len(pos)}개")
 
-    # 원화 기준 차트
+    # 차트 영역
     try:
         c1, c2 = st.columns(2)
         with c1:
-            fig_pie = px.pie(pos, names="종목명", values="평가금액_KRW", hole=0.4, title="종목별 보유 비중 (원화)")
+            fig_pie = px.pie(pos, names="종목명", values="평가금액_원화", hole=0.4, title="종목별 보유 비중 (원화)")
             st.plotly_chart(fig_pie, use_container_width=True)
         with c2:
-            fig_bar = px.bar(pos, x="종목명", y="평가손익_KRW", color="평가손익_KRW", title="종목별 평가 손익 (원화)")
+            fig_bar = px.bar(pos, x="종목명", y="평가손익_원화", color="평가손익_원화", title="종목별 평가 손익 (원화)")
             st.plotly_chart(fig_bar, use_container_width=True)
     except Exception:
         pass
 
-    # 원화 기준 종목 리스트 테이블
+    # 종목 리스트 테이블
     st.markdown("### 📋 보유 종목 상세")
     try:
-        tbl = pos[["종목명", "보유수량", "평균매수가_KRW", "현재가_KRW", "평가금액_KRW", "수익률%"]].copy()
+        tbl = pos[["종목명", "보유수량", "평균매수가_원화", "현재가_원화", "평가금액_원화", "수익률%"]].copy()
         tbl.columns = ["종목명", "수량", "매수가(원화)", "현재가(원화)", "평가금액(원화)", "수익률"]
+        tbl["수량"] = tbl["수량"].map(lambda x: f"{x:g}")
         tbl["매수가(원화)"] = tbl["매수가(원화)"].map(lambda x: f"₩{int(x):,}")
         tbl["현재가(원화)"] = tbl["현재가(원화)"].map(lambda x: f"₩{int(x):,}")
         tbl["평가금액(원화)"] = tbl["평가금액(원화)"].map(lambda x: f"₩{int(x):,}")
