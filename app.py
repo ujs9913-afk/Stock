@@ -172,6 +172,48 @@ def compute_positions(df: pd.DataFrame, price_map: Dict[str, float], fx_rate: fl
 def format_currency(value: float) -> str:
     return f"${value:,.2f}" if value >= 0 else f"-${abs(value):,.2f}"
 
+# ----------------------------------------------------
+# 💡 [추가] 국내 IT 대표 인기 종목 실시간 추천 & 시세 위젯
+# ----------------------------------------------------
+@st.cache_data(ttl=300)
+def get_popular_it_stocks() -> pd.DataFrame:
+    it_stocks = [
+        {"종목명": "삼성전자", "티커": "005930.KS", "특징": "반도체 / AI 메모리 대장주"},
+        {"종목명": "SK하이닉스", "티커": "000660.KS", "특징": "HBM 고대역폭메모리 주도주"},
+        {"종목명": "NAVER", "티커": "035420.KS", "특징": "국내 1위 포털 / 생성형 AI"},
+        {"종목명": "카카오", "티커": "035720.KS", "특징": "모바일 플랫폼 / 메신저 생태계"},
+        {"종목명": "삼성SDI", "티커": "006400.KS", "특징": "IT 배터리 / 전자재료"},
+    ]
+
+    records = []
+    for item in it_stocks:
+        try:
+            stock = yf.Ticker(item["티커"])
+            hist = stock.history(period="5d", interval="1d")
+            if len(hist) >= 2:
+                current_price = float(hist["Close"].iloc[-1])
+                prev_price = float(hist["Close"].iloc[-2])
+                change_pct = ((current_price - prev_price) / prev_price) * 100
+                diff_val = current_price - prev_price
+            else:
+                current_price = getattr(stock.fast_info, "lastPrice", 0.0) or 0.0
+                change_pct = 0.0
+                diff_val = 0.0
+
+            records.append(
+                {
+                    "종목명": item["종목명"],
+                    "티커": item["티커"],
+                    "현재가(원)": current_price,
+                    "전일대비(원)": diff_val,
+                    "등락률(%)": change_pct,
+                    "투자포인트": item["특징"],
+                }
+            )
+        except Exception:
+            continue
+
+    return pd.DataFrame(records)
 
 def main() -> None:
     st.title("📈 주식 매매 일지 대시보드")
@@ -294,6 +336,31 @@ def main() -> None:
     st.subheader("원시 거래 데이터")
     st.dataframe(df, use_container_width=True, hide_index=True)
 
+st.markdown("---")
+    st.subheader("🔥 국내 IT 인기 종목 실시간 추천 & 시세")
+    st.caption("yfinance 실시간 시세를 기반으로 한 국내 주요 IT/반도체 테마 대표 종목입니다.")
+
+    it_df = get_popular_it_stocks()
+    if not it_df.empty:
+        # 상단 카드 형태로 5개 종목 핵심 요약 표시
+        cols = st.columns(len(it_df))
+        for idx, row in it_df.iterrows():
+            with cols[idx]:
+                st.metric(
+                    label=row["종목명"],
+                    value=f"₩{int(row['현재가(원)']):,}",
+                    delta=f"{row['등락률(%)']:+.2f}%",
+                )
+
+        # 상세 비교 표 표시
+        show_it_df = it_df.copy()
+        show_it_df["현재가(원)"] = show_it_df["현재가(원)"].map(lambda x: f"₩{int(x):,}")
+        show_it_df["등락률(%)"] = show_it_df["등락률(%)"].map(lambda x: f"{x:+.2f}%")
+        st.dataframe(
+            show_it_df[["종목명", "티커", "현재가(원)", "등락률(%)", "투자포인트"]],
+            use_container_width=True,
+            hide_index=True,
+        )
 
 if __name__ == "__main__":
     main()
