@@ -5,10 +5,53 @@ import plotly.express as px
 import streamlit as st
 import yfinance as yf
 
-# 1. 페이지 설정
-st.set_page_config(page_title="스마트 주식 대시보드", page_icon="📈", layout="wide")
+# 1. 페이지 설정 및 디자인
+st.set_page_config(page_title="원화 통합 주식 대시보드", page_icon="💰", layout="wide")
 
-# 2. 데이터 처리 함수
+st.markdown(
+    """
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=Pretendard:wght@400;600;700&display=swap');
+    html, body, [class*="css"] {
+        font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .block-container {
+        padding-top: 1.2rem;
+        padding-bottom: 2rem;
+    }
+    div[data-testid="stMetric"] {
+        background-color: #f8fafc;
+        border: 1px solid #e2e8f0;
+        padding: 12px 14px;
+        border-radius: 10px;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+    }
+    div[data-testid="stMetricLabel"] {
+        font-size: 0.82rem !important;
+        font-weight: 600;
+        color: #64748b;
+    }
+    div[data-testid="stMetricValue"] {
+        font-size: 1.25rem !important;
+        font-weight: 700;
+        color: #0f172a;
+    }
+    @media (max-width: 768px) {
+        .block-container {
+            padding-left: 0.6rem;
+            padding-right: 0.6rem;
+        }
+        div[data-testid="stMetricValue"] {
+            font-size: 1.05rem !important;
+        }
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+# 2. 데이터 처리 & 시세 수집 함수
 def normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     df.columns = [str(c).strip() for c in df.columns]
@@ -20,6 +63,7 @@ def normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
     }
     df.rename(columns=rename_map, inplace=True)
     return df
+
 
 @st.cache_data(ttl=300)
 def load_trade_data(csv_url: str) -> pd.DataFrame:
@@ -45,6 +89,7 @@ def load_trade_data(csv_url: str) -> pd.DataFrame:
     except Exception:
         return pd.DataFrame()
 
+
 @st.cache_data(ttl=300)
 def get_usd_krw_rate() -> float:
     try:
@@ -56,6 +101,7 @@ def get_usd_krw_rate() -> float:
     except Exception:
         pass
     return 1380.0
+
 
 @st.cache_data(ttl=300)
 def get_latest_price(ticker: str, fallback: float = 0.0) -> float:
@@ -73,6 +119,7 @@ def get_latest_price(ticker: str, fallback: float = 0.0) -> float:
     except Exception:
         pass
     return fallback
+
 
 @st.cache_data(ttl=300)
 def get_popular_it_stocks() -> pd.DataFrame:
@@ -98,6 +145,7 @@ def get_popular_it_stocks() -> pd.DataFrame:
         records.append(item)
     return pd.DataFrame(records)
 
+
 def compute_positions(df: pd.DataFrame, fx_rate: float) -> pd.DataFrame:
     if df.empty:
         return pd.DataFrame()
@@ -112,31 +160,43 @@ def compute_positions(df: pd.DataFrame, fx_rate: float) -> pd.DataFrame:
         net_qty = max(b_qty - s_qty, 0.0)
         if net_qty <= 0:
             continue
-        b_cost = float((buys["매매단가"] * buys["수량"] + buys["수수료_세금"]).sum())
-        avg_price = (b_cost / b_qty) if b_qty > 0 else 0.0
-        cur_price = get_latest_price(ticker, fallback=avg_price)
-        val_usd = net_qty * cur_price
-        val_krw = val_usd * fx_rate
-        cost_usd = net_qty * avg_price
-        gain_pct = ((cur_price - avg_price) / avg_price * 100) if avg_price > 0 else 0.0
+
+        b_cost_raw = float((buys["매매단가"] * buys["수량"] + buys["수수료_세금"]).sum())
+        avg_price_raw = (b_cost_raw / b_qty) if b_qty > 0 else 0.0
+        cur_price_raw = get_latest_price(ticker, fallback=avg_price_raw)
+
+        # 원화(KRW) 변환: 국내 종목(.KS, .KQ)은 그대로, 해외 종목은 환율 곱적용
+        is_krw = ticker.endswith(".KS") or ticker.endswith(".KQ")
+        multiplier = 1.0 if is_krw else fx_rate
+
+        avg_price_krw = avg_price_raw * multiplier
+        cur_price_krw = cur_price_raw * multiplier
+
+        cost_krw = net_qty * avg_price_krw
+        val_krw = net_qty * cur_price_krw
+        unrealized_krw = val_krw - cost_krw
+        gain_pct = ((cur_price_raw - avg_price_raw) / avg_price_raw * 100) if avg_price_raw > 0 else 0.0
+
         records.append({
             "종목명": str(group["종목명"].iloc[0]),
             "티커": str(ticker),
             "보유수량": net_qty,
-            "평균매수가": avg_price,
-            "현재가_USD": cur_price,
-            "평가금액_USD": val_usd,
-            "평가손익_USD": val_usd - cost_usd,
+            "평균매수가_KRW": avg_price_krw,
+            "현재가_KRW": cur_price_krw,
+            "매수원금_KRW": cost_krw,
+            "평가금액_KRW": val_krw,
+            "평가손익_KRW": unrealized_krw,
             "수익률%": gain_pct
         })
     if not records:
         return pd.DataFrame()
-    return pd.DataFrame(records).sort_values("평가금액_USD", ascending=False).reset_index(drop=True)
+    return pd.DataFrame(records).sort_values("평가금액_KRW", ascending=False).reset_index(drop=True)
 
-# 3. 메인 화면
+
+# 3. 메인 화면 구성
 def main():
-    st.markdown("## 📈 스마트 주식 포트폴리오")
-    st.caption("구글 시트 연동 실시간 자산 관리 대시보드")
+    st.markdown("## 💰 스마트 자산 포트폴리오 (원화 통합)")
+    st.caption("해외/국내 주식 실시간 시세를 원화(₩)로 통일하여 보여주는 대시보드")
 
     with st.sidebar:
         st.header("⚙️ 데이터 설정")
@@ -145,7 +205,7 @@ def main():
             value="https://docs.google.com/spreadsheets/d/19o4f2UGCVc5qs83RbGg1k5jWIVVv5kSC7Z3LL-v1QvI/export?format=csv&gid=0",
         )
 
-    # IT 인기 종목 섹션
+    # 1. 상단 대표 IT 종목 시세
     st.markdown("### 🔥 국내 대표 IT / 테크 시세")
     it_df = get_popular_it_stocks()
     if not it_df.empty:
@@ -156,8 +216,8 @@ def main():
 
     st.markdown("---")
 
-    # 내 포트폴리오 분석
-    st.markdown("### 📊 내 포트폴리오 분석")
+    # 2. 내 포트폴리오 (원화 통일)
+    st.markdown("### 📊 내 포트폴리오 분석 (원화 기준)")
     fx_rate = get_usd_krw_rate()
     df = load_trade_data(csv_url)
 
@@ -170,43 +230,44 @@ def main():
         st.warning("현재 보유 중인 매수 종목이 없습니다.")
         return
 
-    # 지표 카드
-    total_cost = float((pos["보유수량"] * pos["평균매수가"]).sum())
-    total_val = float(pos["평가금액_USD"].sum())
-    unrealized = total_val - total_cost
-    ret_pct = (unrealized / total_cost * 100) if total_cost > 0 else 0.0
+    # 지표 카드 (원화)
+    total_cost_krw = float(pos["매수원금_KRW"].sum())
+    total_val_krw = float(pos["평가금액_KRW"].sum())
+    unrealized_krw = total_val_krw - total_cost_krw
+    ret_pct = (unrealized_krw / total_cost_krw * 100) if total_cost_krw > 0 else 0.0
 
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("총 매수 원금", f"${total_cost:,.2f}")
-    k2.metric("현재 평가 금액", f"${total_val:,.2f}")
-    k3.metric("평가 손익", f"${unrealized:,.2f}", delta=f"{ret_pct:+.2f}%")
+    k1.metric("총 매수 원금", f"₩{int(total_cost_krw):,}")
+    k2.metric("현재 평가 금액", f"₩{int(total_val_krw):,}")
+    k3.metric("평가 손익", f"₩{int(unrealized_krw):,}", delta=f"{ret_pct:+.2f}%")
     k4.metric("총 수익률", f"{ret_pct:+.2f}%")
-    st.caption(f"환율: 1 USD = ₩{fx_rate:,.0f} | 보유 종목: {len(pos)}개")
+    st.caption(f"기준 환율: 1 USD = ₩{fx_rate:,.0f} | 보유 종목: {len(pos)}개")
 
-    # 차트
+    # 원화 기준 차트
     try:
         c1, c2 = st.columns(2)
         with c1:
-            fig_pie = px.pie(pos, names="종목명", values="평가금액_USD", hole=0.4, title="종목별 보유 비중")
+            fig_pie = px.pie(pos, names="종목명", values="평가금액_KRW", hole=0.4, title="종목별 보유 비중 (원화)")
             st.plotly_chart(fig_pie, use_container_width=True)
         with c2:
-            fig_bar = px.bar(pos, x="종목명", y="평가손익_USD", color="평가손익_USD", title="종목별 평가 손익 (USD)")
+            fig_bar = px.bar(pos, x="종목명", y="평가손익_KRW", color="평가손익_KRW", title="종목별 평가 손익 (원화)")
             st.plotly_chart(fig_bar, use_container_width=True)
     except Exception:
         pass
 
-    # 종목 리스트 테이블
+    # 원화 기준 종목 리스트 테이블
     st.markdown("### 📋 보유 종목 상세")
     try:
-        tbl = pos[["종목명", "보유수량", "평균매수가", "현재가_USD", "평가금액_USD", "수익률%"]].copy()
-        tbl.columns = ["종목명", "수량", "매수가", "현재가", "평가금액", "수익률"]
-        tbl["매수가"] = tbl["매수가"].map(lambda x: f"${x:,.2f}")
-        tbl["현재가"] = tbl["현재가"].map(lambda x: f"${x:,.2f}")
-        tbl["평가금액"] = tbl["평가금액"].map(lambda x: f"${x:,.2f}")
+        tbl = pos[["종목명", "보유수량", "평균매수가_KRW", "현재가_KRW", "평가금액_KRW", "수익률%"]].copy()
+        tbl.columns = ["종목명", "수량", "매수가(원화)", "현재가(원화)", "평가금액(원화)", "수익률"]
+        tbl["매수가(원화)"] = tbl["매수가(원화)"].map(lambda x: f"₩{int(x):,}")
+        tbl["현재가(원화)"] = tbl["현재가(원화)"].map(lambda x: f"₩{int(x):,}")
+        tbl["평가금액(원화)"] = tbl["평가금액(원화)"].map(lambda x: f"₩{int(x):,}")
         tbl["수익률"] = tbl["수익률"].map(lambda x: f"{x:+.2f}%")
         st.dataframe(tbl, use_container_width=True, hide_index=True)
     except Exception as e:
         st.error(f"테이블 출력 오류: {e}")
+
 
 if __name__ == "__main__":
     main()
